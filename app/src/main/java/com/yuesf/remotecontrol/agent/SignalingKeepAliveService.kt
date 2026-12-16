@@ -287,8 +287,19 @@ class SignalingKeepAliveService : Service() {
             return
         }
         val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        // WIFI_MODE_FULL_HIGH_PERF 是 API 29 才公开的常量（编译期内联为 3）。
+        // API 25~28 上部分 ROM 的 createWifiLock 不接受该 type 会抛
+        // IllegalArgumentException，导致服务启动崩溃——按版本退回普通 FULL 锁。
         @Suppress("DEPRECATION")
-        val lock = wifi?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WIFI_LOCK_TAG)
+        val lockType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        } else {
+            WifiManager.WIFI_MODE_FULL
+        }
+        val lock = runCatching {
+            @Suppress("DEPRECATION")
+            wifi?.createWifiLock(lockType, WIFI_LOCK_TAG)
+        }.onFailure { Log.w(TAG, "create wifi lock failed", it) }.getOrNull()
         wifiLock = lock?.apply {
             setReferenceCounted(false)
             runCatching { acquire() }
@@ -430,6 +441,10 @@ class SignalingKeepAliveService : Service() {
     }
 
     private fun createNotificationChannel() {
+        // 通知渠道是 API 26 引入的；API 25（如 vivo X9）上 NotificationChannel
+        // 类不存在，直接构造会抛 NoClassDefFoundError 让服务 onCreate 崩溃。
+        // API<26 无需渠道，NotificationCompat 会自动用旧的通知构建方式。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,

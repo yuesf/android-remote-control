@@ -23,6 +23,9 @@ preset.properties
 *.jks
 *.keystore
 
+# WorkBuddy 本地项目数据（不入库）
+.workbuddy/
+
 # Logs and temporary files
 *.log
 *.tmp

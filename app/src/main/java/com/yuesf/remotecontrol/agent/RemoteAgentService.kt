@@ -523,6 +523,9 @@ class RemoteAgentService : Service() {
     }
 
     private fun createNotificationChannel() {
+        // 通知渠道是 API 26 引入的；API 25 上构造 NotificationChannel 会抛
+        // NoClassDefFoundError 让被控服务 onCreate 崩溃。API<26 无需渠道。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,

@@ -59,9 +59,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
-import java.time.Instant
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -290,7 +290,12 @@ class MainActivity : AppCompatActivity() {
     /** 下载 APK 并拉起系统安装器。全程在协程里，进度回写按钮文字。 */
     private fun downloadAndInstall(info: UpdateChecker.UpdateInfo) {
         if (updateDownloadInFlight) return
-        if (!packageManager.canRequestPackageInstalls()) {
+        // 「安装未知应用」授权是 API 26 才有的：canRequestPackageInstalls() 和
+        // ACTION_MANAGE_UNKNOWN_APP_SOURCES 在 API 25 上都不存在，调用会崩。
+        // API 25 直接跳过，走下面的 ACTION_VIEW 安装（老系统不需要这个授权）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
             toast(getString(R.string.update_install_unknown_blocked))
             runCatching {
                 startActivity(
@@ -1044,6 +1049,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * 解析服务端 Date.toISOString() 产生的 UTC 时间戳（如 2026-11-28T04:32:57.123Z）。
+     *
+     * 用 SimpleDateFormat 而非 java.time.Instant：后者是 API 26，本项目未开
+     * coreLibraryDesugaring，API 25 上会 NoClassDefFoundError。两种格式都兼容：
+     * 带毫秒（Node 实际输出）和不带毫秒（历史数据/其他来源）。
+     */
+    private fun parseIsoTimestamp(raw: String): Long? {
+        val utc = TimeZone.getTimeZone("UTC")
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        )
+        for (pattern in patterns) {
+            runCatching {
+                val format = SimpleDateFormat(pattern, Locale.US).apply { timeZone = utc }
+                return format.parse(raw)?.time
+            }
+        }
+        return null
+    }
+
+    /**
      * 三档在线状态，按「距最后一次上报多久」算，而不是按「连接还在不在」算。
      *
      * 这是关键区别：连接可能还挂在服务端，但设备已经进 Doze 或被 ROM 冻结，
@@ -1053,8 +1080,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun presenceLabel(device: DeviceInfo): String {
         val raw = device.lastSeenAt ?: return getString(R.string.presence_online)
-        val seenAt = runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
-            ?: return getString(R.string.presence_online)
+        val seenAt = parseIsoTimestamp(raw) ?: return getString(R.string.presence_online)
         // 服务端与本机时钟可能有几秒偏差，算出负数时按刚上报处理。
         val minutes = ((System.currentTimeMillis() - seenAt) / 60_000).coerceAtLeast(0).toInt()
         // 阈值必须跟**保活周期**对齐，不是业务心跳。

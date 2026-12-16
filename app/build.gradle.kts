@@ -11,9 +11,12 @@ android {
 
     defaultConfig {
         applicationId = "com.yuesf.remotecontrol"
-        minSdk = 29
+        // minSdk 25（Android 7.1）：兼容 vivo X9 等老机。所有高版本 API 均已在
+        // 代码里做了 SDK_INT 守卫（通知渠道 26、未知来源安装 26、java.time 用
+        // SimpleDateFormat 替代），第三方库最低要求都 ≤21。
+        minSdk = 25
         targetSdk = 34
-        versionCode = 64
+        versionCode = 65
         versionName = "1.0.0"
 
         // 编译期预置信令服务器地址与令牌，省去手工输入 48 位串。
