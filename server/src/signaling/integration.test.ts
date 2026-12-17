@@ -116,6 +116,7 @@ test("two authenticated devices register and relay a control request", async () 
     logLevel: "error",
     iceServers: [{ urls: ["stun:203.0.113.10:3478"] }],
     pairingCodeFile: join(mkdtempSync(join(tmpdir(), "pairing-")), "codes.json"),
+    updateDir: "data/update",
   };
   const registry = new DeviceRegistry();
   const server = createServer();
@@ -176,6 +177,7 @@ test("each device gets a fixed four-character pairing code resolvable by the oth
     logLevel: "error",
     iceServers: [],
     pairingCodeFile: join(mkdtempSync(join(tmpdir(), "pairing-")), "codes.json"),
+    updateDir: "data/update",
   };
   const registry = new DeviceRegistry();
   const server = createServer();

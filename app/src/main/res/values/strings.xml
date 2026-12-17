@@ -140,6 +140,7 @@
     <string name="update_section_title">版本与更新</string>
     <string name="update_current_version">当前版本：%1$s</string>
     <string name="update_checking">正在检查更新…</string>
+    <string name="update_server_not_configured">请先在设置页填写服务器地址和令牌</string>
     <string name="update_up_to_date">已是最新版本</string>
     <string name="update_available">发现新版本：%1$s</string>
     <string name="update_notes_label">更新说明</string>

@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
+import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AppConfig } from "../config.js";
 import type { Logger } from "../shared/logger.js";
 import type { DeviceRegistry } from "../signaling/registry.js";
 import { isBearerAuthorized, isLoopbackRequest } from "./auth.js";
+import { UpdateStore } from "./update.js";
 
 interface HttpDependencies {
   config: AppConfig;
   registry: DeviceRegistry;
   logger: Logger;
+  /** 可选注入，便于测试；缺省按 config.updateDir 构造。 */
+  updateStore?: UpdateStore;
 }
 
 function sendJson(
@@ -44,6 +48,7 @@ function sendError(
 
 export function createHttpServer(dependencies: HttpDependencies): Server {
   const { config, registry, logger } = dependencies;
+  const updateStore = dependencies.updateStore ?? new UpdateStore(config.updateDir);
 
   return createServer((request: IncomingMessage, response: ServerResponse) => {
     const requestId = randomUUID();
@@ -97,6 +102,64 @@ export function createHttpServer(dependencies: HttpDependencies): Server {
         },
         requestId,
       );
+      return;
+    }
+
+    /**
+     * App 更新：版本信息与 APK 都由本机托管，不再依赖 GitHub（国内下载慢/被墙）。
+     * 与设备接口同样要求 Bearer——App 连接信令用的就是这把令牌，天然具备。
+     */
+    if (url.pathname === "/version") {
+      if (method !== "GET") {
+        response.setHeader("Allow", "GET");
+        sendError(response, 405, "METHOD_NOT_ALLOWED", "Use GET for this endpoint", requestId);
+        return;
+      }
+      if (!isBearerAuthorized(request.headers.authorization, config.authToken)) {
+        sendError(response, 401, "UNAUTHORIZED", "A valid bearer token is required", requestId, {
+          "WWW-Authenticate": "Bearer",
+        });
+        return;
+      }
+      const info = updateStore.read();
+      if (info === null) {
+        sendError(response, 404, "NO_UPDATE_PACKAGE", "No update package is available", requestId);
+        return;
+      }
+      sendJson(response, 200, info, requestId);
+      return;
+    }
+
+    if (url.pathname.startsWith("/apk/")) {
+      if (method !== "GET") {
+        response.setHeader("Allow", "GET");
+        sendError(response, 405, "METHOD_NOT_ALLOWED", "Use GET for this endpoint", requestId);
+        return;
+      }
+      if (!isBearerAuthorized(request.headers.authorization, config.authToken)) {
+        sendError(response, 401, "UNAUTHORIZED", "A valid bearer token is required", requestId, {
+          "WWW-Authenticate": "Bearer",
+        });
+        return;
+      }
+      const requestedName = url.pathname.slice("/apk/".length);
+      const apkPath = updateStore.apkPath(requestedName);
+      if (apkPath === null) {
+        sendError(response, 404, "NOT_FOUND", "APK package does not exist", requestId);
+        return;
+      }
+      const size = statSync(apkPath).size;
+      response.writeHead(200, {
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Length": size,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      // 流式返回，50MB 不进内存；客户端断开时及时销毁读流。
+      const stream = createReadStream(apkPath);
+      stream.on("error", () => response.destroy());
+      response.on("close", () => stream.destroy());
+      stream.pipe(response);
       return;
     }
 

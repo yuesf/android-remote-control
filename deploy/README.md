@@ -99,7 +99,24 @@ grep -o 'https://[^/"]*' server/package-lock.json | sort -u
 不同发行版配置路径不同：dnf 系读 `/etc/coturn/turnserver.conf`，apt 系读 `/etc/turnserver.conf`。
 脚本会按单元里 `-c` 参数自动选择，手工排查时以 `systemctl cat coturn` 里的路径为准。
 
-## 更新版本
+## 应用内更新（自有服务器托管，不依赖 GitHub）
+
+App 的「检查更新 / 下载」走信令服务器，不走 GitHub（国内 github.com 下载极慢且常被墙）：
+
+- `GET /version`：返回 `version.json` 的内容，要求 Bearer 令牌（与信令同一把）。
+- `GET /apk/remote-control.apk`：流式返回托管的 APK，同样要求 Bearer。
+- 文件放服务端 `data/update/`：`version.json` + `remote-control.apk`。
+
+发布新版本到服务器（先在本地打包 APK）：
+
+```bash
+bash deploy/publish-update.sh <服务器IP>
+```
+
+脚本会从 `build.gradle.kts` 读 versionCode/versionName、生成 `version.json`、上传 APK、重启服务并验证。
+**前提**：服务器已部署含 `/version` 与 `/apk` 接口的新版服务端代码。GitHub Release 可继续发，但 App 更新不依赖它。
+
+## 更新版本（服务端代码）
 
 重新上传代码后执行：
 

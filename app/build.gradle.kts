@@ -14,9 +14,10 @@ android {
         // SimpleDateFormat 替代），第三方库最低要求都 ≤21。
         minSdk = 25
         targetSdk = 34
-        versionCode = 66
+        versionCode = 67
         versionName = "1.0.0"
 
+        // 更新检查与下载走自有服务器 /version、/apk，见 UpdateChecker。
         // 信令服务器地址与令牌一律在 App 设置页手动填写，不编译进 APK。
         // 令牌由服务端自动生成（server/data/auth-token），部署后在本机
         // curl http://127.0.0.1:8787/admin/token 取得。APK 里查不到任何密钥。

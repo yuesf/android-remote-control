@@ -7,6 +7,7 @@ import android.util.Log
 import com.yuesf.remotecontrol.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -15,26 +16,27 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * GitHub Releases 更新检查与 APK 下载。
+ * App 更新检查与 APK 下载：全部走用户已配置的自有信令服务器，不依赖 GitHub。
  *
- * 设计要点：
- * - 检查 / 下载全部走 IO 协程，不阻塞主线程。
- * - versionCode 才是唯一的版本序号（versionName 是给人看的，可能重名）；
- *   Release 的 tag 固定格式 `v<versionName>-<versionCode>`，例如 `v0.28.1-60`，
- *   解析出末尾的 versionCode 与本机 BuildConfig.VERSION_CODE 比较。
- * - 只认带 APK asset 的 Release，避免把源码包 / 草稿当成更新。
- * - 任何网络 / 解析异常都转成可读错误，界面层只负责展示，不崩溃。
+ * 背景：检查更新走 api.github.com 通常能通，但下载走 github.com/releases/download
+ * 在国内无代理时极慢（实测 50MB 用了 175 秒）且常被中断；而 App 的 callTimeout 只有
+ * 30 秒，必然超时。改为服务端托管 version.json + APK，取包走服务器 IP，稳定可控。
+ *
+ * - baseUrl 复用用户在设置页填的 serverUrl（连信令同一个地址），无需额外配置。
+ * - /version 与 /apk 都用连信令的 Bearer 令牌鉴权，App 天然具备。
+ * - versionCode 是唯一版本序号；服务端 version.json 里的 versionCode 与本机比较。
+ * - 任何网络/解析异常都转成可读错误，界面层只负责展示，不崩溃。
  */
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
-    private const val RELEASES_URL =
-        "https://api.github.com/repos/yuesf/android-remote-control/releases/latest"
-    private const val APK_ASSET_NAME = "remote-control.apk"
+    private const val APK_CACHE_NAME = "update.apk"
 
+    // 下载 50MB 级别的安装包：连接 15s、单次读 30s、整体放宽到 5 分钟。
+    // 走自有服务器通常几秒到几十秒完成，5 分钟只是给弱网留足余量。
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.MINUTES)
         .build()
 
     data class UpdateInfo(
@@ -54,26 +56,29 @@ object UpdateChecker {
     /**
      * 检查是否有新版本。必须在协程里调用（内部切 IO）。
      *
-     * GitHub API 要求带 User-Agent，否则 403。接受 200；404（还没有任何 Release）
-     * 视为「已是最新」，首次发布前不会一直报错打扰用户。
+     * @param serverUrl 用户在设置页填的信令服务器地址（如 http://1.2.3.4:8787 或 http://IP/rc）
+     * @param authToken 连信令用的访问令牌
      */
-    suspend fun check(): CheckResult = withContext(Dispatchers.IO) {
+    suspend fun check(serverUrl: String, authToken: String): CheckResult = withContext(Dispatchers.IO) {
+        val base = serverUrl.toHttpUrlOrNull()
+            ?: return@withContext CheckResult.Failed("服务器地址无效，无法检查更新")
+        val url = base.newBuilder()
+            .addPathSegment("version")
+            .build()
         val request = Request.Builder()
-            .url(RELEASES_URL)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "android-remote-control/${BuildConfig.VERSION_NAME}")
+            .url(url)
+            .header("Authorization", "Bearer $authToken")
             .get()
             .build()
         try {
             client.newCall(request).execute().use { response ->
                 when (response.code) {
                     404 -> {
-                        Log.i(TAG, "no release published yet")
+                        // 服务端还没有托管更新包：视为暂无更新，不打扰用户。
+                        Log.i(TAG, "no update package on server")
                         CheckResult.UpToDate
                     }
-
-                    200 -> parseRelease(response.body?.string().orEmpty())
-
+                    200 -> parseVersion(base, response.body?.string().orEmpty())
                     else -> CheckResult.Failed("检查更新失败（HTTP ${response.code}）")
                 }
             }
@@ -86,54 +91,35 @@ object UpdateChecker {
         }
     }
 
-    private fun parseRelease(json: String): CheckResult {
-        val release = JSONObject(json)
-        val tag = release.optString("tag_name", "")
-        val parsed = parseTag(tag)
-            ?: return CheckResult.Failed("Release 版本号格式异常：$tag")
-        val (versionName, remoteCode) = parsed
-
+    /** 解析服务端 /version 的 JSON；downloadPath 拼成绝对 URL。 */
+    private fun parseVersion(base: okhttp3.HttpUrl, json: String): CheckResult {
+        val obj = JSONObject(json)
+        val remoteCode = obj.optInt("versionCode", 0)
+        if (remoteCode <= 0) {
+            return CheckResult.Failed("更新信息缺少版本号")
+        }
         if (remoteCode <= BuildConfig.VERSION_CODE) {
             return CheckResult.UpToDate
         }
-
-        val assets = release.optJSONArray("assets")
-        var downloadUrl: String? = null
-        var apkSize = 0L
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                if (asset.optString("name") == APK_ASSET_NAME) {
-                    downloadUrl = asset.optString("browser_download_url")
-                    apkSize = asset.optLong("size", 0L)
-                    break
-                }
-            }
+        val versionName = obj.optString("versionName", "").ifBlank { "unknown" }
+        val downloadPath = obj.optString("downloadPath", "")
+        if (downloadPath.isBlank()) {
+            return CheckResult.Failed("更新信息缺少下载地址")
         }
-        if (downloadUrl.isNullOrBlank()) {
-            return CheckResult.Failed("新版本未提供 APK 安装包")
-        }
+        val downloadUrl = base.newBuilder()
+            .addPathSegments(downloadPath.trimStart('/'))
+            .build()
+            .toString()
 
         return CheckResult.Available(
             UpdateInfo(
                 versionName = versionName,
                 versionCode = remoteCode,
                 downloadUrl = downloadUrl,
-                releaseNotes = release.optString("body", "").trim(),
-                apkSizeBytes = apkSize,
+                releaseNotes = obj.optString("releaseNotes", "").trim(),
+                apkSizeBytes = obj.optLong("apkSize", 0L),
             ),
         )
-    }
-
-    /** 解析 `v0.28.1-60` → ("0.28.1", 60)；格式不符返回 null。 */
-    private fun parseTag(tag: String): Pair<String, Int>? {
-        if (!tag.startsWith("v")) return null
-        val body = tag.removePrefix("v")
-        val lastDash = body.lastIndexOf('-')
-        if (lastDash <= 0) return null
-        val name = body.substring(0, lastDash)
-        val code = body.substring(lastDash + 1).toIntOrNull() ?: return null
-        return Pair(name, code)
     }
 
     /**
@@ -143,15 +129,16 @@ object UpdateChecker {
     suspend fun downloadApk(
         context: Context,
         info: UpdateInfo,
+        authToken: String,
         onProgress: (Int) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(info.downloadUrl)
-            .header("User-Agent", "android-remote-control/${BuildConfig.VERSION_NAME}")
+            .header("Authorization", "Bearer $authToken")
             .get()
             .build()
         // 每次下载覆盖同名文件，避免旧版本残留占空间。
-        val outFile = File(context.cacheDir, "update.apk")
+        val outFile = File(context.cacheDir, APK_CACHE_NAME)
         if (outFile.exists()) outFile.delete()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {

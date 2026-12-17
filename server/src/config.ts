@@ -18,6 +18,8 @@ export interface AppConfig {
   iceServers: IceServerSetting[];
   /** 四位配对码分配表的落盘位置，重启后码必须保持不变。 */
   pairingCodeFile: string;
+  /** App 更新包目录：放 version.json 与 APK，供 /version 与 /apk 读取。 */
+  updateDir: string;
 }
 
 const validLogLevels = new Set<LogLevel>(["debug", "info", "warn", "error"]);
@@ -89,5 +91,6 @@ export function loadConfig(): AppConfig {
     logLevel: logLevelValue as LogLevel,
     iceServers: readIceServers(),
     pairingCodeFile: process.env.PAIRING_CODE_FILE?.trim() || "data/pairing-codes.json",
+    updateDir: process.env.UPDATE_DIR?.trim() || "data/update",
   };
 }

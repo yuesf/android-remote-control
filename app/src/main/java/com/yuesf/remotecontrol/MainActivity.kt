@@ -254,12 +254,18 @@ class MainActivity : AppCompatActivity() {
      */
     private fun checkForUpdate() {
         if (updateCheckInFlight || updateDownloadInFlight) return
+        // 更新检查与下载都走用户已配置的信令服务器，复用那把令牌。
+        val config = preferences.loadConfig()
+        if (config == null) {
+            binding.updateStatusText.setText(R.string.update_server_not_configured)
+            return
+        }
         updateCheckInFlight = true
         binding.updateStatusText.setText(R.string.update_checking)
         binding.updateNotesText.visibility = View.GONE
         binding.updateButton.visibility = View.GONE
         lifecycleScope.launch {
-            val result = UpdateChecker.check()
+            val result = UpdateChecker.check(config.serverUrl.toString(), config.authToken)
             updateCheckInFlight = false
             availableUpdate = null
             when (result) {
@@ -307,11 +313,16 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+        val config = preferences.loadConfig()
+        if (config == null) {
+            toast(getString(R.string.update_server_not_configured))
+            return
+        }
         updateDownloadInFlight = true
         binding.updateButton.isEnabled = false
         lifecycleScope.launch {
             try {
-                val apk = UpdateChecker.downloadApk(this@MainActivity, info) { progress ->
+                val apk = UpdateChecker.downloadApk(this@MainActivity, info, config.authToken) { progress ->
                     binding.updateButton.text = getString(R.string.update_downloading, progress)
                 }
                 binding.updateButton.setText(R.string.update_button)
