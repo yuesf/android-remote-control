@@ -9,7 +9,10 @@ export interface IceServerSetting {
 export interface AppConfig {
   port: number;
   bindHost: string;
+  /** 由 auth-token.ts 从本地文件或自动生成解析，不再要求环境变量。 */
   authToken: string;
+  /** 令牌落盘位置，仅本机可读；/admin/token 接口会回报它方便运维确认。 */
+  authTokenFile: string;
   maxWebSocketPayloadBytes: number;
   logLevel: LogLevel;
   iceServers: IceServerSetting[];
@@ -28,17 +31,6 @@ function readInteger(name: string, fallback: number, minimum: number, maximum: n
   const value = Number(raw);
   if (!Number.isInteger(value) || value < minimum || value > maximum) {
     throw new Error(`${name} must be an integer between ${minimum} and ${maximum}`);
-  }
-  return value;
-}
-
-function readRequired(name: string, minimumLength = 1): string {
-  const value = process.env[name]?.trim();
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-  if (value.length < minimumLength) {
-    throw new Error(`${name} must contain at least ${minimumLength} characters`);
   }
   return value;
 }
@@ -79,7 +71,10 @@ function readIceServers(): IceServerSetting[] {
 }
 
 export function loadConfig(): AppConfig {
-  const authToken = readRequired("AUTH_TOKEN", 16);
+  // 令牌不再从环境变量强制读取：由 resolveAuthToken 从本地文件解析或自动生成。
+  // 传空串占位，index.ts 启动时会用解析结果覆盖 config.authToken。
+  const authToken = "";
+  const authTokenFile = process.env.AUTH_TOKEN_FILE?.trim() || "data/auth-token";
   const logLevelValue = process.env.LOG_LEVEL?.trim() ?? "info";
   if (!validLogLevels.has(logLevelValue as LogLevel)) {
     throw new Error("LOG_LEVEL must be one of debug, info, warn, error");
@@ -89,6 +84,7 @@ export function loadConfig(): AppConfig {
     port: readInteger("PORT", 8787, 1, 65535),
     bindHost: process.env.BIND_HOST?.trim() || "0.0.0.0",
     authToken,
+    authTokenFile,
     maxWebSocketPayloadBytes: readInteger("MAX_WS_PAYLOAD_BYTES", 262_144, 1024, 4_194_304),
     logLevel: logLevelValue as LogLevel,
     iceServers: readIceServers(),

@@ -34,7 +34,15 @@ cd /opt/remote-control-src
 PUBLIC_IP=<服务器公网IP> bash deploy/deploy.sh
 ```
 
-完成后记录打印的**服务器地址**和**访问令牌**。安全组需放行 `TCP 8787`、`TCP/UDP 3478`、`UDP 49160-49200`。
+部署完成后，**访问令牌由服务端自动生成**，不在脚本里打印。在服务器本机执行获取：
+
+```bash
+curl -s http://127.0.0.1:8787/admin/token
+```
+
+该接口只认本机环回地址、且拒绝任何经 nginx/代理转发的请求，APK 和公网都无法取得令牌。
+令牌会存到服务端 `server/data/auth-token`（0600，已 gitignore），重启后保持不变。
+安全组需放行 `TCP 8787`、`TCP/UDP 3478`、`UDP 49160-49200`。
 
 ### 2. 安装 App
 
@@ -45,9 +53,8 @@ PUBLIC_IP=<服务器公网IP> bash deploy/deploy.sh
 ```
 
 产物在 `app/build/outputs/apk/debug/remote-control.apk`，安装到两台手机。
-服务器地址和令牌可在 App 的「设置」页填写。也支持编译期预置：在仓库根目录建
-`preset.properties`（已被 `.gitignore` 忽略，不会上传），写入 `serverUrl=...` 和
-`authToken=...` 即可，文件缺失时预置值为空。密钥类信息一律不进仓库。
+服务器地址和令牌**必须在 App 的「设置」页手动填写**：从上面第 1 步的接口取得令牌后填入。
+APK 不含任何预置地址或令牌，DEX 里查不到密钥；令牌只存在服务端本地文件和手机本地设置中。
 
 ### 3. 配对连接
 
@@ -63,5 +70,6 @@ PUBLIC_IP=<服务器公网IP> bash deploy/deploy.sh
 
 ## 安全
 
-- 信令令牌放在 `server/.env`（不入库，已 gitignore），App 侧预置在 BuildConfig
+- 信令令牌由服务端自动生成并存于 `server/data/auth-token`（0600，已 gitignore）；**不进 .env、不进 APK、不进 git 仓库**
+- 取令牌的 `/admin/token` 接口仅本机环回可访问，拒绝代理转发头，nginx 层也单独拦截；APK 无从获取
 - 屏幕采集走系统 MediaProjection 授权，一次授权长期有效

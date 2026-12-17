@@ -1,3 +1,4 @@
+import { resolveAuthToken } from "./auth-token.js";
 import { loadConfig } from "./config.js";
 import { createHttpServer } from "./http/app.js";
 import { createLogger } from "./shared/logger.js";
@@ -20,6 +21,12 @@ try {
 }
 
 const logger = createLogger(config.logLevel);
+
+// 令牌从本地文件解析或自动生成；绝不写进日志（只记录来源和文件位置）。
+const tokenResult = resolveAuthToken(config.authTokenFile, process.env.AUTH_TOKEN);
+config.authToken = tokenResult.token;
+logger.info("Auth token resolved", { source: tokenResult.source, file: tokenResult.file });
+
 const registry = new DeviceRegistry();
 const server = createHttpServer({ config, registry, logger });
 const signaling = attachSignalingServer(server, config, registry, logger);

@@ -4,10 +4,15 @@
 #
 # 用法：
 #   sudo PUBLIC_IP=1.2.3.4 bash deploy/deploy.sh
-# 可选覆盖：AUTH_TOKEN / TURN_USER / TURN_PASS / SIGNAL_PORT / TURN_PORT
+# 可选覆盖：TURN_USER / TURN_PASS / SIGNAL_PORT / TURN_PORT
 #
-# 幂等：可重复执行。重跑时请带上原有的 AUTH_TOKEN / TURN_USER / TURN_PASS，
-#       否则手机端已保存的配置会全部失效。
+# 鉴权令牌不再由本脚本生成或打印：服务端首次启动会自己生成 48 位令牌并写入
+# 本机 data/auth-token（0600，不入库）。部署后在服务器本机执行
+#   curl -s http://127.0.0.1:8787/admin/token
+# 手动取得令牌，填进两台手机的 App 设置页。
+#
+# 幂等：可重复执行。重跑时请带上原有的 TURN_USER / TURN_PASS，
+#       否则 TURN 凭证变化会影响中继；令牌存在服务端本地文件里，重跑不受影响。
 set -euo pipefail
 
 PUBLIC_IP="${PUBLIC_IP:-}"
@@ -48,7 +53,7 @@ gen_secret() {
   fi
 }
 
-AUTH_TOKEN="${AUTH_TOKEN:-$(gen_secret)}"
+# 鉴权令牌由服务端自行管理（data/auth-token），脚本不再生成、不再写进 .env。
 TURN_USER="${TURN_USER:-rc$(gen_secret | head -c 8)}"
 TURN_PASS="${TURN_PASS:-$(gen_secret)}"
 
@@ -96,7 +101,9 @@ log "准备服务账号与目录"
 id -u "$SERVICE_USER" >/dev/null 2>&1 || \
   useradd --system --home "$INSTALL_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
 mkdir -p "$INSTALL_DIR"
-rsync -a --delete --exclude node_modules --exclude dist "$SRC_ROOT/server/" "$INSTALL_DIR/server/"
+# data/ 存着自动生成的令牌与配对码，必须用 --exclude 而非仅靠 --delete 之外，
+# 否则 rsync --delete 会在每次部署时把它删掉，导致令牌轮换、手机端配置失效。
+rsync -a --delete --exclude node_modules --exclude dist --exclude data "$SRC_ROOT/server/" "$INSTALL_DIR/server/"
 
 log "构建服务端"
 cd "$INSTALL_DIR/server"
@@ -109,7 +116,6 @@ log "写入环境配置"
 cat > "$INSTALL_DIR/server/.env" <<EOF
 PORT=$SIGNAL_PORT
 BIND_HOST=0.0.0.0
-AUTH_TOKEN=$AUTH_TOKEN
 MAX_WS_PAYLOAD_BYTES=262144
 LOG_LEVEL=info
 STUN_URLS=stun:$PUBLIC_IP:$TURN_PORT
@@ -253,7 +259,11 @@ cat <<EOF
 信令健康:   $SIGNAL_OK      TURN 状态: $TURN_OK      nginx 反代: $PROXY_OK
 直连地址:   http://$PUBLIC_IP:$SIGNAL_PORT
 反代地址:   http://$PUBLIC_IP/rc   （需 ENABLE_NGINX_PROXY=1）
-访问令牌:   $AUTH_TOKEN
+
+【获取访问令牌】在服务器本机执行（该接口仅本机可访问，公网取不到）：
+  curl -s http://127.0.0.1:$SIGNAL_PORT/admin/token
+首次运行服务端会自己生成 48 位令牌并存到 server/data/auth-token（0600），
+重启后保持不变；把返回的 authToken 填进两台手机的 App 设置页即可。
 
 TURN: turn:$PUBLIC_IP:$TURN_PORT
 TURN 用户名: $TURN_USER

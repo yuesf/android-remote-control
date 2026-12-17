@@ -32,7 +32,14 @@ PUBLIC_IP=<服务器公网IP> bash deploy/deploy.sh
 ```
 
 脚本会自动完成：安装依赖（Node 20+ / coturn）、构建服务端、写 systemd、配置 coturn、放行系统防火墙。
-执行完会打印手机端要用的**服务器地址**和**访问令牌**，这两项要填进两台手机。
+执行完会打印手机端要用的**服务器地址**。**访问令牌不在脚本里生成或打印**，由服务端首次启动时自动生成并落到
+本机 `server/data/auth-token`（0600），部署后手动取：
+
+```bash
+curl -s http://127.0.0.1:8787/admin/token
+```
+
+返回 JSON 里的 `authToken` 就是要填进两台手机的令牌。
 
 ## 与既有业务共存
 
@@ -63,14 +70,16 @@ journalctl -u remote-control-signaling -n 50
 两台手机都填同一组：
 
 - 服务器地址：`http://<公网IP>:8787`
-- 访问令牌：脚本输出的 `AUTH_TOKEN`
+- 访问令牌：在服务器本机执行 `curl -s http://127.0.0.1:8787/admin/token` 取得的 `authToken`
 
+令牌只存在服务端本地文件和手机 App 的本地设置里，不进 APK、不进 git 仓库。
 STUN/TURN 由服务端在连接建立时自动下发，**不需要在手机上填**。
 
 ## 已知风险
 
 当前信令走明文 HTTP/WS，令牌在公网上明文传输。因为域名已失效、手机也不信任自签证书，暂时不加 TLS。
-缓解措施：令牌用随机长串（脚本自动生成）、只在内网或短期联调期开放、正式使用前补 TLS 或 VPN。
+缓解措施：令牌用 48 位随机串（服务端自动生成）、只在内网或短期联调期开放、正式使用前补 TLS 或 VPN。
+取令牌的 `/admin/token` 接口仅本机环回可访问并拒绝代理头，nginx 模板也直接拦截 `/rc/admin/`，公网无从获取。
 
 ## 排错
 
@@ -96,7 +105,8 @@ grep -o 'https://[^/"]*' server/package-lock.json | sort -u
 
 ```bash
 cd /opt/remote-control-src
-PUBLIC_IP=<公网IP> AUTH_TOKEN=<原令牌> TURN_USER=<原用户> TURN_PASS=<原密码> bash deploy/deploy.sh
+PUBLIC_IP=<公网IP> TURN_USER=<原用户> TURN_PASS=<原密码> bash deploy/deploy.sh
 ```
 
-务必带上原有令牌和 TURN 凭证，否则手机端配置会全部失效。
+令牌存在服务端 `/opt/remote-control/server/data/auth-token`，重跑部署不受影响、手机端配置保持有效，
+不需要也不能再通过环境变量传入。只有 TURN 凭证需要带上原值（否则中继配置变化）。

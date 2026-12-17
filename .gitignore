@@ -20,6 +20,8 @@ out/
 .env.*
 !.env.example
 preset.properties
+# 服务端运行时状态：鉴权令牌 / 配对码（自动生成的机密，绝不入库）
+server/data/
 *.jks
 *.keystore
 

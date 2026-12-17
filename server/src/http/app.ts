@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AppConfig } from "../config.js";
 import type { Logger } from "../shared/logger.js";
 import type { DeviceRegistry } from "../signaling/registry.js";
-import { isBearerAuthorized } from "./auth.js";
+import { isBearerAuthorized, isLoopbackRequest } from "./auth.js";
 
 interface HttpDependencies {
   config: AppConfig;
@@ -55,11 +55,31 @@ export function createHttpServer(dependencies: HttpDependencies): Server {
       logger.info("HTTP request completed", {
         requestId,
         method,
-        path: url.pathname,
+        // 管理接口路径也不记录：连“有人来取过令牌”这件事都不留痕。
+        path: url.pathname === "/admin/token" ? "/admin/*" : url.pathname,
         statusCode: response.statusCode,
         durationMs: Date.now() - startedAt,
       });
     });
+
+    /**
+     * 运维专用：返回当前鉴权令牌。仅本机可访问，APK 无法通过公网取得。
+     * 没有 Bearer 校验——否则会形成“要令牌才能取令牌”的循环；
+     * 安全性由「环回地址 + 拒绝代理头 + nginx 不反代该路径」三层保证。
+     */
+    if (url.pathname === "/admin/token") {
+      if (method !== "GET") {
+        response.setHeader("Allow", "GET");
+        sendError(response, 405, "METHOD_NOT_ALLOWED", "Use GET for this endpoint", requestId);
+        return;
+      }
+      if (!isLoopbackRequest(request)) {
+        sendError(response, 403, "FORBIDDEN", "This endpoint is local-only", requestId);
+        return;
+      }
+      sendJson(response, 200, { authToken: config.authToken }, requestId);
+      return;
+    }
 
     if (url.pathname === "/health" || url.pathname === "/ready") {
       if (method !== "GET") {
